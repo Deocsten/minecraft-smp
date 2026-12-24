@@ -1,15 +1,19 @@
 name: Server control
 
-# Run this from the GitHub website or the GitHub mobile app (Actions -> Server control -> Run workflow).
-# The game server itself runs on YOUR machine/VPS - GitHub Actions only sends commands to it over SSH.
+# Run it from the GitHub website or the GitHub app (Actions -> Server control -> Run workflow).
+# The game server runs on YOUR VPS: GitHub Actions only connects to it over SSH and runs the chosen action.
 on:
   workflow_dispatch:
     inputs:
       action:
         description: What to do
         type: choice
-        default: deploy
-        options: [deploy, status, restart, stop, start, backup-now]
+        default: status
+        options: [status, deploy, enable-bedrock, rcon, restart, stop, start, backup-now]
+      command:
+        description: "Only for 'rcon': a console command, e.g. whitelist add Name  |  op Name  |  fwhitelist add .XboxName"
+        required: false
+        default: list
 
 concurrency: server-control
 
@@ -25,6 +29,7 @@ jobs:
       - name: Run the action on the server
         env:
           ACTION: ${{ inputs.action }}
+          COMMAND: ${{ inputs.command }}
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_USER: ${{ secrets.SSH_USER }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
@@ -57,10 +62,17 @@ jobs:
               fi
               remote "cd '$DIR' && test -f .env && docker compose pull && docker compose up -d && docker compose ps"
               ;;
-            status)     remote "cd '$DIR' && docker compose ps && docker compose logs --tail 40 mc" ;;
-            restart)    remote "cd '$DIR' && docker compose restart mc" ;;
-            stop)       remote "cd '$DIR' && docker compose stop" ;;
-            start)      remote "cd '$DIR' && docker compose start" ;;
-            backup-now) remote "cd '$DIR' && docker compose exec -T backup backup now" ;;
-            *)          echo "::error::unknown action $ACTION"; exit 1 ;;
+            status)         remote "cd '$DIR' && docker compose ps && docker compose logs --tail 40 mc" ;;
+            restart)        remote "cd '$DIR' && docker compose restart mc" ;;
+            stop)           remote "cd '$DIR' && docker compose stop" ;;
+            start)          remote "cd '$DIR' && docker compose start" ;;
+            backup-now)     remote "cd '$DIR' && docker compose exec -T backup backup now" ;;
+            enable-bedrock) remote "cd '$DIR' && ./scripts/enable-bedrock.sh" ;;
+            rcon)
+              read -r -a ARGS <<< "$COMMAND"
+              if [ "${#ARGS[@]}" -eq 0 ]; then echo "::error::type a console command in the 'command' box"; exit 1; fi
+              printf -v QARGS '%q ' "${ARGS[@]}"
+              remote "cd '$DIR' && ./scripts/rcon.sh $QARGS"
+              ;;
+            *) echo "::error::unknown action $ACTION"; exit 1 ;;
           esac

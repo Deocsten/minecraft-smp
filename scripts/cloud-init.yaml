@@ -1,0 +1,26 @@
+#cloud-config
+# Dán TOÀN BỘ nội dung file này vào ô "User data" / "Cloud-init" khi tạo VPS (Ubuntu 22.04 hoặc 24.04).
+# File này không chứa mật khẩu: chỉ có khoá CÔNG KHAI để GitHub Actions đăng nhập vào máy.
+package_update: true
+packages:
+  - ca-certificates
+  - curl
+  - rsync
+  - ufw
+
+users:
+  - default
+  - name: deploy
+    shell: /bin/bash
+    ssh_authorized_keys:
+      - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINEjpzsdlkoxDHJxKsdesiaKhS+n+5mbBN1exw8u/VhL minecraft-smp-deploy
+
+runcmd:
+  - curl -fsSL https://get.docker.com | sh
+  - usermod -aG docker deploy
+  - mkdir -p /opt/minecraft-smp
+  - chown deploy:deploy /opt/minecraft-smp
+  - ufw allow 22/tcp
+  - ufw allow 25565/tcp
+  - ufw allow 19132/udp
+  - ufw --force enable

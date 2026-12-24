@@ -35,7 +35,7 @@ cd minecraft-smp
 cp .env.example .env
 nano .env                      # đổi EULA=TRUE, RCON_PASSWORD, OPS (tên Java của bạn)
 docker compose up -d           # lần đầu tải Paper + plugin, mất vài phút
-./scripts/enable-bedrock.sh    # BẮT BUỘC một lần: bật đăng nhập Xbox cho người chơi Bedrock, rồi tự restart
+./scripts/enable-bedrock.sh    # BẮT BUỘC một lần: bật đăng nhập Xbox cho người chơi Bedrock, rồi tự restart (hoặc action enable-bedrock)
 ```
 
 Xem log: `docker compose logs -f mc`. Khi thấy dòng `Done (...)!` là server đã sẵn sàng.
@@ -55,7 +55,7 @@ Whitelist mặc định **bật** (chỉ người trong danh sách mới vào đ
 ./scripts/rcon.sh list                              # ai đang online
 ```
 
-Có thể ghi sẵn tên trong `.env`: `OPS=...`, `WHITELIST=...` (tên Java, cách nhau bằng dấu phẩy). Muốn server mở cho mọi người: `WHITELIST_ENABLED=false`.
+Trên điện thoại, chạy các lệnh này bằng action `rcon` của *Server control*. Có thể ghi sẵn tên trong `.env`: `OPS=...`, `WHITELIST=...` (tên Java, cách nhau bằng dấu phẩy). Muốn server mở cho mọi người: `WHITELIST_ENABLED=false`.
 
 **Admin cho người chơi Bedrock:** `OPS` chỉ nhận tên Java. Với tài khoản Bedrock: thêm vào whitelist bằng `fwhitelist add`, vào server một lần, rồi chạy `./scripts/rcon.sh op .TenXbox` (nhớ dấu chấm).
 
@@ -74,28 +74,37 @@ Server chạy bản mới nên **client cũ là "khách" được dịch giao th
 
 Nếu mục tiêu chính của bạn là chơi 1.12.2 trọn vẹn (mod, độ cao cũ), cần một server 1.12.2 thật – cách đó đánh đổi Bedrock và bản mới nhất, hãy nói để mình làm biến thể riêng.
 
-## Điều khiển server từ GitHub (hợp với người chỉ có điện thoại)
+## Điều khiển server từ GitHub (làm được trên điện thoại)
 
-Workflow **Server control** (tab *Actions* → *Server control* → *Run workflow*, làm được trên app GitHub) kết nối SSH tới VPS của bạn để: `deploy` (đẩy cấu hình mới + cập nhật), `status`, `restart`, `stop`, `start`, `backup-now`.
+Workflow **Server control** (tab *Actions* → *Server control* → *Run workflow*) đăng nhập SSH vào VPS của bạn và chạy một thao tác:
 
-Chuẩn bị một lần:
+| Thao tác | Làm gì |
+|---|---|
+| `status` | xem trạng thái và log gần nhất |
+| `deploy` | đẩy cấu hình mới lên VPS, ghi file `.env` từ secret `ENV_FILE`, rồi chạy lại server |
+| `enable-bedrock` | bật đăng nhập Xbox cho người chơi Bedrock (làm một lần, sau lần deploy đầu tiên) |
+| `rcon` | gõ một lệnh vào console: điền lệnh vào ô *command*, ví dụ `whitelist add TenJava`, `op TenJava`, `fwhitelist add .TenXbox` |
+| `restart` · `stop` · `start` | khởi động lại, tắt, bật server |
+| `backup-now` | sao lưu thế giới ngay |
 
-1. Trên VPS (Ubuntu/Debian): chạy `scripts/setup-vps.sh` bằng root để cài Docker và mở firewall.
-2. Tạo cặp khoá SSH riêng cho GitHub, thêm khoá công khai vào `~/.ssh/authorized_keys` của user trên VPS (user phải dùng được `docker`).
-3. Vào repo → *Settings → Secrets and variables → Actions → New repository secret*:
+**Chuẩn bị một lần:**
+
+1. Khi tạo VPS (Ubuntu 22.04 hoặc 24.04), dán toàn bộ nội dung [`scripts/cloud-init.yaml`](scripts/cloud-init.yaml) vào ô *User data* / *Cloud-init* của nhà cung cấp. Máy sẽ tự cài Docker, tạo user `deploy`, và mở cổng 22, 25565/TCP, 19132/UDP. Nếu không dùng cloud-init, chạy `scripts/setup-vps.sh` bằng root.
+2. Đặt các secret sau ở *Settings → Secrets and variables → Actions*:
 
 | Secret | Nội dung |
 |---|---|
 | `SSH_HOST` | IP hoặc tên miền của VPS |
-| `SSH_USER` | user SSH |
-| `SSH_KEY` | khoá **riêng** (private key) |
-| `SSH_PORT` | (tuỳ chọn) mặc định 22 |
-| `DEPLOY_PATH` | (tuỳ chọn) mặc định `/opt/minecraft-smp` |
-| `ENV_FILE` | (tuỳ chọn) toàn bộ nội dung file `.env`; mỗi lần `deploy` sẽ ghi lên server |
+| `SSH_USER` | `deploy` |
+| `SSH_KEY` | khoá **riêng** SSH; khoá công khai tương ứng nằm trong `cloud-init.yaml` |
+| `ENV_FILE` | toàn bộ nội dung file `.env` của server |
+| `SSH_PORT`, `DEPLOY_PATH` | tuỳ chọn; mặc định 22 và `/opt/minecraft-smp` |
 
-4. Chạy *Server control* → `deploy`, sau đó (chỉ lần đầu) SSH vào VPS chạy `./scripts/enable-bedrock.sh`.
+3. Chạy *Server control* → `deploy`, rồi chạy → `enable-bedrock`.
 
-Các workflow khác: **Validate** (kiểm tra file và *khởi động thử server thật* mỗi lần push), **Check for a newer Minecraft version** (nhắc nâng cấp, chạy mỗi thứ Hai).
+**Nếu bạn fork repo này:** tạo cặp khoá bằng `ssh-keygen -t ed25519`, thay dòng `ssh-ed25519 …` trong `cloud-init.yaml` bằng khoá công khai của bạn, và đặt `SSH_KEY` là khoá riêng tương ứng.
+
+Các workflow khác: **Validate** (kiểm tra file và khởi động thử server thật mỗi lần push), **Check for a newer Minecraft version** (nhắc nâng cấp, chạy mỗi thứ Hai).
 
 ## Chọn nơi chạy server
 
