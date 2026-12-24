@@ -5,7 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 want="${1:-1}"
 
-for _ in $(seq 1 150); do
+for _ in $(seq 1 90); do
   n=$(docker compose logs mc 2>&1 | grep -c 'Done (' || true)
   if [ "$n" -ge "$want" ]; then
     echo "Server is ready."

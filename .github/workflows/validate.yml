@@ -1,6 +1,7 @@
 name: Validate
 
-# Tests the project itself: checks the files and really boots the server once (Paper + plugins).
+# Tests the project itself: checks the files, then really boots the server once (Paper + plugins).
+# When a step fails, the end of its output is shown as an annotation on the run page.
 on:
   push:
     branches: [main]
@@ -18,18 +19,25 @@ jobs:
 
       - name: docker-compose.yml is valid
         run: |
+          set -o pipefail
           cp .env.example .env
           sed -i 's/^EULA=.*/EULA=TRUE/' .env
-          docker compose config --quiet
+          docker compose config --quiet 2>&1 | tee lint.log
           echo "docker-compose.yml OK"
 
-      - name: Shell scripts
-        run: shellcheck scripts/*.sh
+      - name: Shell scripts pass shellcheck
+        run: |
+          set -o pipefail
+          shellcheck scripts/*.sh 2>&1 | tee -a lint.log
+
+      - name: Show lint errors
+        if: failure()
+        run: ./scripts/annotate-log.sh lint.log "Lint errors"
 
   boot-test:
     needs: lint
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -38,30 +46,43 @@ jobs:
           cp .env.example .env
           sed -i 's/^EULA=.*/EULA=TRUE/; s/^RCON_PASSWORD=.*/RCON_PASSWORD=ci-only-password/; s/^MC_MEMORY=.*/MC_MEMORY=2G/' .env
 
-      - name: Start the server
-        run: docker compose up -d mc
+      - name: Start the server (also pulls the image)
+        run: |
+          set -o pipefail
+          docker compose up -d mc 2>&1 | tee boot.log
+          docker compose ps -a 2>&1 | tee -a boot.log
 
       - name: Wait until it is ready
-        run: ./scripts/wait-ready.sh 1
+        run: |
+          set -o pipefail
+          ./scripts/wait-ready.sh 1 2>&1 | tee -a boot.log
 
       - name: Plugins are loaded
         run: |
+          set -o pipefail
           logs=$(docker compose logs mc 2>&1)
           for p in ViaVersion ViaBackwards ViaRewind Geyser-Spigot floodgate; do
             if ! grep -qi "Enabling $p" <<<"$logs"; then
-              echo "::error::plugin $p was not enabled"
+              echo "::error::plugin $p was not enabled" | tee -a boot.log
               exit 1
             fi
-            echo "enabled: $p"
+            echo "enabled: $p" | tee -a boot.log
           done
-          ./scripts/rcon.sh list
+          ./scripts/rcon.sh list 2>&1 | tee -a boot.log
 
       - name: Enable Bedrock authentication and restart
         run: |
-          ./scripts/enable-bedrock.sh
-          ./scripts/wait-ready.sh 2
-          docker compose exec -T mc grep -E '^[[:space:]]*auth-type:' /data/plugins/Geyser-Spigot/config.yml
+          set -o pipefail
+          ./scripts/enable-bedrock.sh 2>&1 | tee -a boot.log
+          ./scripts/wait-ready.sh 2 2>&1 | tee -a boot.log
+          docker compose exec -T mc grep -E '^[[:space:]]*auth-type:' /data/plugins/Geyser-Spigot/config.yml 2>&1 | tee -a boot.log
 
-      - name: Server log on failure
+      - name: Keep the server log when something failed
         if: failure()
-        run: docker compose logs --tail 250 mc
+        run: docker compose logs --tail 300 mc > server.log 2>&1 || true
+
+      - name: Show boot errors
+        if: failure()
+        run: |
+          ./scripts/annotate-log.sh boot.log "Boot test steps" 80
+          ./scripts/annotate-log.sh server.log "Boot test server log" 80
