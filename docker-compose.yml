@@ -1,0 +1,74 @@
+# Minecraft SMP
+#   Paper (Java server)
+#   + ViaVersion / ViaBackwards / ViaRewind -> older Java clients (1.12.2, 1.8.9...) and newer ones can join
+#   + Geyser / Floodgate                    -> Bedrock players (phones, tablets, consoles, Windows 10/11) can join
+name: minecraft-smp
+
+services:
+  mc:
+    image: itzg/minecraft-server:java25
+    container_name: smp
+    restart: unless-stopped
+    tty: true
+    stdin_open: true
+    stop_grace_period: 90s   # give the server time to save the world on shutdown
+    ports:
+      - "${JAVA_PORT:-25565}:25565/tcp"      # Java Edition (PC, and Android through PojavLauncher)
+      - "${BEDROCK_PORT:-19132}:19132/udp"   # Bedrock Edition (phone / tablet / console / Windows 10-11)
+    environment:
+      EULA: "${EULA:?Set EULA=TRUE in .env to accept the Minecraft EULA - https://aka.ms/MinecraftEULA}"
+      TYPE: "PAPER"
+      VERSION: "${MC_VERSION:-26.3}"
+      MEMORY: "${MC_MEMORY:-4G}"
+      USE_AIKAR_FLAGS: "true"
+      TZ: "${TZ:-Asia/Ho_Chi_Minh}"
+
+      # --- gameplay (server.properties) ---
+      MOTD: "${MOTD:-Minecraft SMP - Java 1.12.2+ / Bedrock}"
+      MODE: "survival"
+      DIFFICULTY: "${DIFFICULTY:-normal}"
+      PVP: "${PVP:-true}"
+      MAX_PLAYERS: "${MAX_PLAYERS:-20}"
+      VIEW_DISTANCE: "${VIEW_DISTANCE:-10}"
+      SIMULATION_DISTANCE: "${SIMULATION_DISTANCE:-8}"
+      SPAWN_PROTECTION: "0"
+
+      # --- security ---
+      ONLINE_MODE: "true"               # only real Java accounts; Bedrock players are verified by Floodgate (Xbox login)
+      ENFORCE_SECURE_PROFILE: "false"   # needed so old Java clients (no chat signing) and Bedrock players can chat
+      ENABLE_WHITELIST: "${WHITELIST_ENABLED:-true}"
+      ENFORCE_WHITELIST: "true"
+      OPS: "${OPS:-}"
+      WHITELIST: "${WHITELIST:-}"
+      RCON_PASSWORD: "${RCON_PASSWORD:?Set RCON_PASSWORD in .env}"   # RCON is NOT published to the internet
+
+      # --- plugins (downloaded on every start, so they stay up to date) ---
+      MODRINTH_PROJECTS: |
+        viaversion
+        viabackwards
+        viarewind
+      PLUGINS: |
+        https://download.geysermc.org/v2/projects/geyser/versions/latest/builds/latest/downloads/spigot
+        https://download.geysermc.org/v2/projects/floodgate/versions/latest/builds/latest/downloads/spigot
+    volumes:
+      - ./data:/data
+
+  # Automatic world backups (tar.gz in ./backups, keeps the last 7 days)
+  backup:
+    image: itzg/mc-backup
+    container_name: smp-backup
+    restart: unless-stopped
+    depends_on:
+      mc:
+        condition: service_healthy
+    environment:
+      BACKUP_INTERVAL: "6h"
+      INITIAL_DELAY: "10m"
+      PRUNE_BACKUPS_DAYS: "7"
+      BACKUP_NAME: "smp"
+      EXCLUDES: "*.jar,cache,logs,libraries,versions"   # keep backups small: worlds, plugin configs, whitelist/ops
+      RCON_HOST: "mc"
+      RCON_PASSWORD: "${RCON_PASSWORD:?Set RCON_PASSWORD in .env}"
+    volumes:
+      - ./data:/data:ro
+      - ./backups:/backups

@@ -1,0 +1,66 @@
+name: Server control
+
+# Run this from the GitHub website or the GitHub mobile app (Actions -> Server control -> Run workflow).
+# The game server itself runs on YOUR machine/VPS - GitHub Actions only sends commands to it over SSH.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        default: deploy
+        options: [deploy, status, restart, stop, start, backup-now]
+
+concurrency: server-control
+
+permissions:
+  contents: read
+
+jobs:
+  control:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run the action on the server
+        env:
+          ACTION: ${{ inputs.action }}
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          ENV_FILE: ${{ secrets.ENV_FILE }}
+        run: |
+          set -euo pipefail
+          for v in SSH_HOST SSH_USER SSH_KEY; do
+            if [ -z "${!v}" ]; then echo "::error::Missing secret $v (see README, section 'Điều khiển server từ GitHub')"; exit 1; fi
+          done
+          PORT="${SSH_PORT:-22}"
+          DIR="${DEPLOY_PATH:-/opt/minecraft-smp}"
+
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_server
+          chmod 600 ~/.ssh/id_server
+          ssh-keyscan -p "$PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          SSH_OPTS="-i $HOME/.ssh/id_server -p $PORT"
+          remote() { ssh $SSH_OPTS "$SSH_USER@$SSH_HOST" "$@"; }
+
+          case "$ACTION" in
+            deploy)
+              remote "mkdir -p '$DIR'"
+              rsync -az -e "ssh $SSH_OPTS" \
+                --exclude '.git' --exclude '.github' --exclude 'data' --exclude 'backups' --exclude '.env' \
+                ./ "$SSH_USER@$SSH_HOST:$DIR/"
+              if [ -n "$ENV_FILE" ]; then
+                printf '%s\n' "$ENV_FILE" | remote "umask 077 && cat > '$DIR/.env'"
+              fi
+              remote "cd '$DIR' && test -f .env && docker compose pull && docker compose up -d && docker compose ps"
+              ;;
+            status)     remote "cd '$DIR' && docker compose ps && docker compose logs --tail 40 mc" ;;
+            restart)    remote "cd '$DIR' && docker compose restart mc" ;;
+            stop)       remote "cd '$DIR' && docker compose stop" ;;
+            start)      remote "cd '$DIR' && docker compose start" ;;
+            backup-now) remote "cd '$DIR' && docker compose exec -T backup backup now" ;;
+            *)          echo "::error::unknown action $ACTION"; exit 1 ;;
+          esac

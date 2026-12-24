@@ -1,0 +1,52 @@
+name: Check for a newer Minecraft version
+
+# Every Monday: looks for a newer STABLE Paper release than MC_VERSION and opens an issue so you remember to upgrade.
+# It only informs you - it never changes the server. Before upgrading, check that Geyser supports the new version.
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the newest stable Paper
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          current=$(grep -E '^MC_VERSION=' .env.example | cut -d= -f2 | tr -d '[:space:]')
+          api=https://fill.papermc.io/v3/projects/paper
+
+          versions=$(curl -fsS "$api" | jq -r '[.versions[][]] | map(select(test("^[0-9]+(\\.[0-9]+)*$"))) | sort_by(split(".") | map(tonumber)) | reverse | .[]') || {
+            echo "Paper API not reachable, skipping."; exit 0; }
+
+          newest=""
+          for v in $(echo "$versions" | head -n 6); do
+            channel=$(curl -fsS "$api/versions/$v/builds/latest" | jq -r '.channel // empty') || continue
+            echo "Paper $v -> $channel"
+            if [ "$channel" = "STABLE" ]; then newest="$v"; break; fi
+          done
+
+          if [ -z "$newest" ]; then echo "No stable build found, skipping."; exit 0; fi
+          echo "Current: $current   Newest stable Paper: $newest"
+
+          if [ "$newest" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -n1)" = "$newest" ]; then
+            title="Paper $newest is stable - plan an upgrade"
+            if [ -z "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')" ]; then
+              gh issue create --title "$title" --body "Paper **$newest** has a stable build (the server is pinned to **$current**).
+
+          Before upgrading:
+          1. Check that [Geyser](https://geysermc.org/wiki/geyser/supported-versions/) supports Java $newest (Bedrock players depend on it).
+          2. Back up the world (\`docker compose exec backup backup now\`).
+          3. Change \`MC_VERSION\` in \`.env\` (and in \`.env.example\`), then run the *Server control* action \`deploy\`.
+          4. Players on the old version can still join through ViaVersion, but worlds can't be downgraded."
+            fi
+          fi

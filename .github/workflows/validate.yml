@@ -1,0 +1,67 @@
+name: Validate
+
+# Tests the project itself: checks the files and really boots the server once (Paper + plugins).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: docker-compose.yml is valid
+        run: |
+          cp .env.example .env
+          sed -i 's/^EULA=.*/EULA=TRUE/' .env
+          docker compose config --quiet
+          echo "docker-compose.yml OK"
+
+      - name: Shell scripts
+        run: shellcheck scripts/*.sh
+
+  boot-test:
+    needs: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare .env (CI values)
+        run: |
+          cp .env.example .env
+          sed -i 's/^EULA=.*/EULA=TRUE/; s/^RCON_PASSWORD=.*/RCON_PASSWORD=ci-only-password/; s/^MC_MEMORY=.*/MC_MEMORY=2G/' .env
+
+      - name: Start the server
+        run: docker compose up -d mc
+
+      - name: Wait until it is ready
+        run: ./scripts/wait-ready.sh 1
+
+      - name: Plugins are loaded
+        run: |
+          logs=$(docker compose logs mc 2>&1)
+          for p in ViaVersion ViaBackwards ViaRewind Geyser-Spigot floodgate; do
+            if ! grep -qi "Enabling $p" <<<"$logs"; then
+              echo "::error::plugin $p was not enabled"
+              exit 1
+            fi
+            echo "enabled: $p"
+          done
+          ./scripts/rcon.sh list
+
+      - name: Enable Bedrock authentication and restart
+        run: |
+          ./scripts/enable-bedrock.sh
+          ./scripts/wait-ready.sh 2
+          docker compose exec -T mc grep -E '^[[:space:]]*auth-type:' /data/plugins/Geyser-Spigot/config.yml
+
+      - name: Server log on failure
+        if: failure()
+        run: docker compose logs --tail 250 mc
