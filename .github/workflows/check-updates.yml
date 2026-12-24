@@ -1,7 +1,7 @@
 name: Check for a newer Minecraft version
 
-# Every Monday: looks for a newer STABLE Paper release than MC_VERSION and opens an issue so you remember to upgrade.
-# It only informs you - it never changes the server. Before upgrading, check that Geyser supports the new version.
+# Every Monday: looks for a newer version that has a STABLE Paper build than MC_VERSION and opens an issue
+# so you remember to upgrade. It only informs you - it never changes the server.
 on:
   schedule:
     - cron: "0 3 * * 1"
@@ -17,7 +17,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Find the newest stable Paper
+      - name: Find the newest version with a STABLE Paper build
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -25,23 +25,25 @@ jobs:
           current=$(grep -E '^MC_VERSION=' .env.example | cut -d= -f2 | tr -d '[:space:]')
           api=https://fill.papermc.io/v3/projects/paper
 
+          # the project lists its versions grouped by family, e.g. {"versions": {"26": ["26.4", "26.3"]}}
           versions=$(curl -fsS "$api" | jq -r '[.versions[][]] | map(select(test("^[0-9]+(\\.[0-9]+)*$"))) | sort_by(split(".") | map(tonumber)) | reverse | .[]') || {
             echo "Paper API not reachable, skipping."; exit 0; }
 
           newest=""
           for v in $(echo "$versions" | head -n 6); do
-            channel=$(curl -fsS "$api/versions/$v/builds/latest" | jq -r '.channel // empty') || continue
-            echo "Paper $v -> $channel"
-            if [ "$channel" = "STABLE" ]; then newest="$v"; break; fi
+            # the builds of one version: a list (or {"builds": [...]}), each build with a "channel" field
+            has_stable=$(curl -fsS "$api/versions/$v/builds" | jq -r 'if type == "array" then . else (.builds // []) end | any(.channel == "STABLE")') || continue
+            echo "Paper $v: has a STABLE build = $has_stable"
+            if [ "$has_stable" = "true" ]; then newest="$v"; break; fi
           done
 
-          if [ -z "$newest" ]; then echo "No stable build found, skipping."; exit 0; fi
-          echo "Current: $current   Newest stable Paper: $newest"
+          if [ -z "$newest" ]; then echo "No version with a STABLE build found, skipping."; exit 0; fi
+          echo "Current: $current   Newest with a STABLE Paper build: $newest"
 
           if [ "$newest" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -n1)" = "$newest" ]; then
-            title="Paper $newest is stable - plan an upgrade"
+            title="Paper $newest has a STABLE build - plan an upgrade"
             if [ -z "$(gh issue list --state open --search "\"$title\" in:title" --json number --jq '.[0].number')" ]; then
-              gh issue create --title "$title" --body "Paper **$newest** has a stable build (the server is pinned to **$current**).
+              gh issue create --title "$title" --body "Paper **$newest** has a STABLE build (the server is pinned to **$current**).
 
           Before upgrading:
           1. Check that [Geyser](https://geysermc.org/wiki/geyser/supported-versions/) supports Java $newest (Bedrock players depend on it).
