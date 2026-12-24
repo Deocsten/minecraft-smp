@@ -27,18 +27,19 @@ jobs:
 
           # the project lists its versions grouped by family, e.g. {"versions": {"26": ["26.4", "26.3"]}}
           versions=$(curl -fsS "$api" | jq -r '[.versions[][]] | map(select(test("^[0-9]+(\\.[0-9]+)*$"))) | sort_by(split(".") | map(tonumber)) | reverse | .[]') || {
-            echo "Paper API not reachable, skipping."; exit 0; }
+            echo "::warning title=Paper check::Paper API not reachable or its format changed, skipping"; exit 0; }
 
           newest=""
           for v in $(echo "$versions" | head -n 6); do
             # the builds of one version: a list (or {"builds": [...]}), each build with a "channel" field
-            has_stable=$(curl -fsS "$api/versions/$v/builds" | jq -r 'if type == "array" then . else (.builds // []) end | any(.channel == "STABLE")') || continue
+            has_stable=$(curl -fsS "$api/versions/$v/builds" | jq -r 'if type == "array" then . else (.builds // []) end | any(.channel == "STABLE")') || {
+              echo "::warning title=Paper check::could not read the builds of $v"; continue; }
             echo "Paper $v: has a STABLE build = $has_stable"
             if [ "$has_stable" = "true" ]; then newest="$v"; break; fi
           done
 
-          if [ -z "$newest" ]; then echo "No version with a STABLE build found, skipping."; exit 0; fi
-          echo "Current: $current   Newest with a STABLE Paper build: $newest"
+          if [ -z "$newest" ]; then echo "::notice title=Paper check::no STABLE build among the newest versions"; exit 0; fi
+          echo "::notice title=Paper check::pinned $current, newest with a STABLE build $newest"
 
           if [ "$newest" != "$current" ] && [ "$(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -n1)" = "$newest" ]; then
             title="Paper $newest has a STABLE build - plan an upgrade"
